@@ -651,20 +651,34 @@ export class UserService implements OnModuleInit {
   async getPublicBusinessOverview(ownerId: string, serviceId?: string) {
     const businessOwner = await this.getPublicBusinessOwnerOrThrow(ownerId);
     const businessOwnerId = this.toObjectId(ownerId, 'business owner id');
-    const viewedService = await this.recordViewedService(
-      serviceId,
-      businessOwnerId,
-    );
-    const reviewSummary = await this.getBusinessReviewSummary(businessOwnerId);
+    const [viewedService, reviewSummary, primaryService] = await Promise.all([
+      this.recordViewedService(serviceId, businessOwnerId),
+      this.getBusinessReviewSummary(businessOwnerId),
+      typeof this.serviceModel?.findOne === 'function'
+        ? this.serviceModel
+            .findOne({ ownerId: businessOwnerId, status: 'active' })
+            .sort({ createdAt: -1 })
+            .select('title description logo serviceCategoryId')
+            .lean()
+        : Promise.resolve(null),
+    ]);
     const profile = getBusinessProfile(businessOwner);
+    const resolvedBusinessName =
+      profile.businessName || businessOwner.username || 'Business';
+    const resolvedCategory = profile.category || primaryService?.title;
+    const resolvedServiceCategoryId =
+      profile.serviceCategoryId ?? primaryService?.serviceCategoryId;
+    const resolvedBio = profile.bio || primaryService?.description;
+    const resolvedProfilePicture =
+      profile.profilePicture || primaryService?.logo?.url;
 
     return {
       ownerId: businessOwner.id,
       displayName: this.buildDisplayName(businessOwner),
-      businessName: profile.businessName,
-      category: profile.category,
-      serviceCategoryId: profile.serviceCategoryId,
-      bio: profile.bio,
+      businessName: resolvedBusinessName,
+      category: resolvedCategory,
+      serviceCategoryId: resolvedServiceCategoryId,
+      bio: resolvedBio,
       serviceArea: profile.serviceArea,
       phoneNumber: profile.phoneNumber,
       businessEmail: profile.businessEmail,
@@ -675,15 +689,15 @@ export class UserService implements OnModuleInit {
       state: profile.state,
       address: profile.address,
       postcode: profile.postcode,
-      profilePicture: profile.profilePicture,
+      profilePicture: resolvedProfilePicture,
       backgroundImage: profile.backgroundImage,
       ownerName: profile.ownerName,
       username: businessOwner.username,
-      ...(profile.businessSlug || createBusinessSlug(profile.businessName)
+      ...(profile.businessSlug || createBusinessSlug(resolvedBusinessName)
         ? {
             businessSlug:
               profile.businessSlug ||
-              createBusinessSlug(profile.businessName) ||
+              createBusinessSlug(resolvedBusinessName) ||
               undefined,
           }
         : {}),
@@ -1702,6 +1716,16 @@ export class UserService implements OnModuleInit {
       resolvedServiceId,
     );
 
+    const primaryService = services[0];
+    const resolvedBusinessName =
+      profile.businessName || businessOwner.username || 'Business';
+    const resolvedCategory = profile.category || primaryService?.title;
+    const resolvedServiceCategoryId =
+      profile.serviceCategoryId ?? primaryService?.serviceCategoryId;
+    const resolvedBio = profile.bio || primaryService?.description;
+    const resolvedProfilePicture =
+      profile.profilePicture || primaryService?.logo?.url;
+
     return {
       profileUrl,
       legacyProfileUrl,
@@ -1712,14 +1736,14 @@ export class UserService implements OnModuleInit {
         ...(profile.businessSlug ? { businessSlug: profile.businessSlug } : {}),
         displayName: this.buildDisplayName(businessOwner),
         profileUrl,
-        businessName: profile.businessName,
+        businessName: resolvedBusinessName,
         ownerName: profile.ownerName,
-        profilePicture: profile.profilePicture,
+        profilePicture: resolvedProfilePicture,
         backgroundImage: profile.backgroundImage,
-        bio: profile.bio,
-        category: profile.category,
+        bio: resolvedBio,
+        category: resolvedCategory,
         requestedCategory: profile.requestedCategory,
-        serviceCategoryId: profile.serviceCategoryId,
+        serviceCategoryId: resolvedServiceCategoryId,
         serviceArea: profile.serviceArea,
         businessWebsiteUrl: profile.businessWebsiteUrl,
         businessEmail: profile.businessEmail,
