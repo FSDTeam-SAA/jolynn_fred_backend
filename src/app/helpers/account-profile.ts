@@ -48,11 +48,7 @@ export function getAccountStatus(user: UserLike): UserStatus {
 }
 
 export function getPersonalProfile(user: UserLike): PersonalProfile {
-  if (user.userProfile) {
-    return user.userProfile;
-  }
-
-  return {
+  const legacy: PersonalProfile = {
     firstName: user.firstName,
     lastName: user.lastName,
     gender: user.gender,
@@ -68,16 +64,27 @@ export function getPersonalProfile(user: UserLike): PersonalProfile {
     bio: user.bio,
     tag: user.tag,
   };
+
+  if (!user.userProfile) {
+    return legacy;
+  }
+
+  const profile = toPlainProfile(user.userProfile);
+  return {
+    ...legacy,
+    ...Object.fromEntries(
+      Object.entries(profile).filter(([, value]) => value !== undefined),
+    ),
+  };
 }
 
 export function getBusinessProfile(user: UserLike): BusinessProfile {
-  if (user.businessProfile) {
-    return user.businessProfile;
-  }
-
-  return {
+  const legacyOwnerName = [user.firstName, user.lastName]
+    .filter(Boolean)
+    .join(' ');
+  const legacy: BusinessProfile = {
     businessName: user.businessName,
-    ownerName: [user.firstName, user.lastName].filter(Boolean).join(' '),
+    ownerName: legacyOwnerName || undefined,
     businessEmail: user.businessEmail,
     businessWebsiteUrl: user.businessWebsiteUrl,
     serviceArea: user.serviceArea,
@@ -96,6 +103,20 @@ export function getBusinessProfile(user: UserLike): BusinessProfile {
     status: user.status,
     isReported: user.isReported,
     stripeAccountId: user.stripeAccountId,
+  };
+
+  if (!user.businessProfile) {
+    return legacy;
+  }
+
+  const profile = toPlainProfile(user.businessProfile);
+  return {
+    ...Object.fromEntries(
+      Object.entries(legacy).filter(([, value]) => value !== undefined),
+    ),
+    ...Object.fromEntries(
+      Object.entries(profile).filter(([, value]) => value !== undefined),
+    ),
   };
 }
 

@@ -453,7 +453,7 @@ export class ServiceService {
         businessName: profile.businessName || owner.username || 'Business',
         email: profile.businessEmail,
         businessEmail: profile.businessEmail,
-        category: profile.category,
+        category: profile.category || service?.title,
         city: profile.city,
         state: profile.state,
         country: profile.country,
