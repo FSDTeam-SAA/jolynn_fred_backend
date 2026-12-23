@@ -22,6 +22,7 @@ import { SubCategoryService } from '../sub-category/sub-category.service';
 import {
   buildLegacyProfileUrl,
   buildPublicProfileUrl,
+  createBusinessSlug,
 } from 'src/app/helpers/profile-url';
 import {
   activeBusinessOwnerFilter,
@@ -98,6 +99,27 @@ export class ServiceService {
     }
 
     return new RegExp(this.escapeRegex(value.trim()), 'i');
+  }
+
+  private buildSearchRegex(value?: string) {
+    if (!value?.trim()) {
+      return null;
+    }
+
+    const trimmed = value.trim().replace(/\s+/g, ' ');
+    const tokens = trimmed
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length >= 3);
+    if (tokens.length <= 1) {
+      return new RegExp(this.escapeRegex(trimmed), 'i');
+    }
+
+    const patterns = [
+      this.escapeRegex(trimmed),
+      ...tokens.map((token) => `\\b${this.escapeRegex(token)}`),
+    ];
+    return new RegExp([...new Set(patterns)].join('|'), 'i');
   }
 
   private buildExactRegex(value?: string) {
@@ -344,7 +366,7 @@ export class ServiceService {
       andConditions.push({ $or: profileSearchConditions });
     }
 
-    const businessNameRegex = this.buildExactRegex(businessName);
+    const businessNameRegex = this.buildContainsRegex(businessName);
     if (businessNameRegex) {
       andConditions.push({
         $or: [
@@ -413,13 +435,20 @@ export class ServiceService {
         totalReviews: 0,
       };
       const legacyProfileUrl = buildLegacyProfileUrl(owner.id, service?.id);
+      const businessSlug =
+        profile.businessSlug ||
+        (owner.businessProfile?.businessName
+          ? createBusinessSlug(owner.businessProfile.businessName) || undefined
+          : undefined);
+      const publicIdentifier = businessSlug || owner.username;
 
       return {
         listingId: owner.id,
         listingType: 'registered' as const,
         businessOwnerId: owner.id,
         username: owner.username,
-        profileUrl: buildPublicProfileUrl(owner.username) ?? legacyProfileUrl,
+        ...(businessSlug ? { businessSlug } : {}),
+        profileUrl: buildPublicProfileUrl(publicIdentifier) ?? legacyProfileUrl,
         legacyProfileUrl,
         businessName: profile.businessName || owner.username || 'Business',
         email: profile.businessEmail,
@@ -452,6 +481,9 @@ export class ServiceService {
               title: service.title,
               description: service.description,
               logo: service.logo,
+              serviceCategoryId: service.serviceCategoryId
+                ? String(service.serviceCategoryId)
+                : undefined,
               subcategories: (service as any).subcategories ?? [],
             }
           : null,
@@ -689,8 +721,8 @@ export class ServiceService {
     params: IFilterParams,
     options: IOptions,
   ) {
-    const globalSearchRegex = this.buildContainsRegex(params.searchTerm);
-    const serviceRegex = this.buildContainsRegex(params.service);
+    const globalSearchRegex = this.buildSearchRegex(params.searchTerm);
+    const serviceRegex = this.buildSearchRegex(params.service);
     const approvedCategoryIds = await this.serviceCategoryModel
       .find({ status: 'approved', isActive: true })
       .distinct('_id');
@@ -858,9 +890,23 @@ export class ServiceService {
               'ownerId title description logo serviceCategoryId createdAt',
             );
 
+    const preferredCategoryId = params.serviceCategoryId
+      ? String(params.serviceCategoryId)
+      : undefined;
+
     for (const service of servicesForCards) {
       const ownerId = service.ownerId.toString();
-      if (!servicesByOwnerId.has(ownerId)) {
+      const existingService = servicesByOwnerId.get(ownerId);
+      const isPreferredMatch =
+        preferredCategoryId &&
+        service.serviceCategoryId &&
+        String(service.serviceCategoryId) === preferredCategoryId;
+      const existingIsPreferred =
+        preferredCategoryId &&
+        existingService?.serviceCategoryId &&
+        String(existingService.serviceCategoryId) === preferredCategoryId;
+
+      if (!existingService || (isPreferredMatch && !existingIsPreferred)) {
         servicesByOwnerId.set(ownerId, service);
       }
     }
@@ -891,20 +937,104 @@ export class ServiceService {
    * and ordering policy across multiple listing types.
    */
   async findBusinessOwnerDiscoveryCards(params: IFilterParams) {
-    const result = await this.searchBusinessOwnersByService(params, {
-      page: 1,
-      limit: Number.MAX_SAFE_INTEGER,
-      sortBy: 'createdAt',
-      sortOrder: 'desc',
-    });
+    let effectiveCategoryId = params.serviceCategoryId
+      ? String(params.serviceCategoryId)
+      : undefined;
+    let resolvedCategoryName =
+      typeof params.category === 'string' && params.category.trim()
+        ? params.category.trim()
+        : undefined;
 
-    if (!params.serviceCategoryId) {
+    if (
+      !effectiveCategoryId &&
+      resolvedCategoryName &&
+      typeof this.serviceCategoryModel?.findOne === 'function'
+    ) {
+      const categoryRegex = this.buildExactRegex(resolvedCategoryName);
+      if (categoryRegex) {
+        const matchedCategory = await this.serviceCategoryModel
+          .findOne({
+            status: 'approved',
+            isActive: true,
+            $or: [{ name: categoryRegex }, { normalizedName: categoryRegex }],
+          })
+          .select('_id name')
+          .lean();
+        if (matchedCategory) {
+          effectiveCategoryId = String(matchedCategory._id);
+          resolvedCategoryName = matchedCategory.name;
+        }
+      }
+    } else if (
+      effectiveCategoryId &&
+      !resolvedCategoryName &&
+      Types.ObjectId.isValid(effectiveCategoryId) &&
+      typeof this.serviceCategoryModel?.findById === 'function'
+    ) {
+      const matchedCategory = await this.serviceCategoryModel
+        .findById(effectiveCategoryId)
+        .select('name')
+        .lean();
+      if (matchedCategory?.name) {
+        resolvedCategoryName = matchedCategory.name;
+      }
+    }
+
+    const result = await this.searchBusinessOwnersByService(
+      effectiveCategoryId
+        ? {
+            ...params,
+            serviceCategoryId: effectiveCategoryId,
+            category: undefined,
+          }
+        : params,
+      {
+        page: 1,
+        limit: Number.MAX_SAFE_INTEGER,
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+      },
+    );
+
+    if (!effectiveCategoryId) {
       return result.data;
     }
 
-    const serviceCategoryId = String(params.serviceCategoryId);
+    const normalizedCategoryName = resolvedCategoryName?.trim().toLowerCase();
+    const categoryNameRegex = this.buildExactRegex(resolvedCategoryName);
+    const serviceMatchOr: Record<string, unknown>[] = [];
+    if (Types.ObjectId.isValid(effectiveCategoryId)) {
+      serviceMatchOr.push({
+        serviceCategoryId: new Types.ObjectId(effectiveCategoryId),
+      });
+    }
+    if (categoryNameRegex) {
+      serviceMatchOr.push({ title: categoryNameRegex });
+    }
+
+    const matchingServiceOwnerIds =
+      serviceMatchOr.length && typeof this.serviceModel?.find === 'function'
+        ? new Set(
+            (
+              await this.serviceModel
+                .find({
+                  status: 'active',
+                  $or: serviceMatchOr,
+                })
+                .distinct('ownerId')
+            ).map((ownerId) => String(ownerId)),
+          )
+        : new Set<string>();
+
     return result.data.filter(
-      (card) => card.serviceCategoryId === serviceCategoryId,
+      (card) =>
+        card.serviceCategoryId === effectiveCategoryId ||
+        card.service?.serviceCategoryId === effectiveCategoryId ||
+        matchingServiceOwnerIds.has(String(card.businessOwnerId)) ||
+        (normalizedCategoryName &&
+          (card.category?.trim().toLowerCase() === normalizedCategoryName ||
+            card.service?.title?.trim().toLowerCase() ===
+              normalizedCategoryName)),
     );
   }
 

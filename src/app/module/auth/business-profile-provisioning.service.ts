@@ -5,9 +5,11 @@ import {
   getAccountStatus,
   getAvailableRoles,
   getBusinessProfile,
+  getPersonalProfile,
   hasProfileRole,
   toPlainProfile,
 } from 'src/app/helpers/account-profile';
+import { resolveUniqueBusinessSlug } from 'src/app/helpers/profile-url';
 import {
   BusinessService,
   BusinessServiceDocument,
@@ -27,6 +29,7 @@ export type BusinessProfileProvisioningInput = {
   address?: string;
   postcode?: string;
   profilePicture?: string;
+  backgroundImage?: string;
   bio?: string;
   category: string;
   requestedCategory?: string | null;
@@ -81,6 +84,14 @@ export class BusinessProfileProvisioningService {
 
     const alreadyBusinessOwner = hasProfileRole(user, 'businessOwner');
     const existingProfile = getBusinessProfile(user);
+    const existingPersonalProfile = getPersonalProfile(user);
+    const businessSlug =
+      existingProfile.businessSlug ||
+      (await resolveUniqueBusinessSlug(
+        this.userModel,
+        input.businessName,
+        user._id,
+      ));
     if (alreadyBusinessOwner && !options.allowExistingBusinessProfile) {
       throw new HttpException('User already has a business owner account', 409);
     }
@@ -129,6 +140,7 @@ export class BusinessProfileProvisioningService {
         Object.entries({
           sourceReferralId: input.sourceReferralId,
           businessName: input.businessName,
+          businessSlug,
           ownerName: input.ownerName,
           businessEmail: input.businessEmail.toLowerCase(),
           businessWebsiteUrl: input.businessWebsiteUrl,
@@ -141,8 +153,10 @@ export class BusinessProfileProvisioningService {
           city: input.city,
           state: input.state,
           address: input.address,
-          postcode: input.postcode,
-          profilePicture: input.profilePicture,
+          postcode: input.postcode ?? existingPersonalProfile.postcode,
+          profilePicture:
+            input.profilePicture ?? existingPersonalProfile.profilePicture,
+          backgroundImage: input.backgroundImage,
           bio: input.bio,
           status: input.status,
         }).filter(([, value]) => value !== undefined),

@@ -235,17 +235,33 @@ export class RegisterBusinessOwnerDto {
   @MaxLength(50, { each: true })
   keywords?: string[];
 
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  isVirtual?: boolean;
+
   @ApiProperty({ example: 'New York' })
+  @ValidateIf((o) => !o.isVirtual)
   @Transform(normalizeString)
   @IsString()
   @IsNotEmpty()
   state: string;
 
   @ApiProperty({ example: 'New York' })
+  @ValidateIf(
+    (o) => !o.isVirtual && String(o.state || '').trim().toLowerCase() !== 'virtual',
+  )
   @Transform(normalizeString)
   @IsString()
   @IsNotEmpty()
   city: string;
+
+  @ApiPropertyOptional({ example: '10001' })
+  @IsOptional()
+  @Transform(emptyStringToUndefined)
+  @IsString()
+  postcode?: string;
 
   @ApiProperty({ example: 'secret123' })
   @IsString()

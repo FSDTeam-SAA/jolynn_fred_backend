@@ -68,6 +68,7 @@ export class BusinessDiscoveryService {
       includeRegistered
         ? this.serviceService.findBusinessOwnerDiscoveryCards({
             searchTerm: query.searchTerm,
+            businessName: query.businessName,
             service: query.service,
             serviceCategoryId: query.serviceCategoryId,
             category: query.category,

@@ -43,7 +43,7 @@ export class MessageController {
     summary: 'Start a platform-only conversation with a business owner',
   })
   @ApiBearerAuth('access-token')
-  @UseGuards(AuthGuard('user'))
+  @UseGuards(AuthGuard('user', 'businessOwner'))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: CreateMessageDto })
   @UseInterceptors(FilesInterceptor('attachments', 10, fileUpload.uploadConfig))
@@ -62,7 +62,7 @@ export class MessageController {
   @Get('my')
   @ApiOperation({ summary: 'List conversations for the logged-in user' })
   @ApiBearerAuth('access-token')
-  @UseGuards(AuthGuard('user'))
+  @UseGuards(AuthGuard('user', 'businessOwner'))
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   async listMy(@Req() req: Request) {
@@ -97,7 +97,7 @@ export class MessageController {
 
   @Get('my/:id')
   @ApiBearerAuth('access-token')
-  @UseGuards(AuthGuard('user'))
+  @UseGuards(AuthGuard('user', 'businessOwner'))
   @ApiParam({ name: 'id', type: String })
   async getMy(@Param('id') id: string, @Req() req: Request) {
     return {
@@ -123,7 +123,7 @@ export class MessageController {
 
   @Post('my/:id/reply')
   @ApiBearerAuth('access-token')
-  @UseGuards(AuthGuard('user'))
+  @UseGuards(AuthGuard('user', 'businessOwner'))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: ReplyMessageDto })
   @UseInterceptors(FilesInterceptor('attachments', 10, fileUpload.uploadConfig))

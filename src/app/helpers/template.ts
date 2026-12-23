@@ -645,19 +645,26 @@ export const createBusinessReferralClaimEmailTemplate = ({
   businessPhone?: string;
   imageUrl?: string;
   imageUrls?: string[];
-  rating: number;
-  review: string;
+  rating?: number;
+  review?: string;
   source?: 'customer' | 'admin';
   publicProfileUrl: string;
   claimUrl: string;
   expiryHours: number;
 }) => {
   const theme = referralEmailThemes[source];
-  const normalizedRating = Math.min(5, Math.max(1, Math.round(rating)));
+  const hasRating =
+    typeof rating === 'number' && Number.isFinite(rating) && rating >= 1;
+  const normalizedRating = hasRating
+    ? Math.min(5, Math.max(1, Math.round(rating)))
+    : 0;
   const ratingStars = Array.from({ length: 5 }, (_, index) =>
     index < normalizedRating ? '&#9733;' : '&#9734;',
   ).join('');
-  const safeReview = escapeHtml(review).replace(/\r?\n/g, '<br />');
+  const trimmedReview = review?.trim() ?? '';
+  const safeReview = trimmedReview
+    ? escapeHtml(trimmedReview).replace(/\r?\n/g, '<br />')
+    : '';
   const safeClaimUrl = escapeHtml(claimUrl);
   const safePublicProfileUrl = escapeHtml(publicProfileUrl);
   const referralImages = (
@@ -702,14 +709,22 @@ export const createBusinessReferralClaimEmailTemplate = ({
                       <p style="margin:18px 0 4px;color:${theme.muted};font-size:10px;line-height:1.4;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;">${escapeHtml(categoryName)}</p>
                       <h2 style="margin:0;color:${theme.ink};font-size:24px;line-height:1.25;font-weight:800;">${escapeHtml(businessName)}</h2>
                       <p style="margin:7px 0 0;color:${theme.muted};font-size:12px;line-height:1.5;">&#9679; ${escapeHtml(`${city}, ${state}`)}</p>
-                      <div style="margin:18px 0;background:#fff9e8;border-radius:9px;padding:10px 12px;">
+                      ${
+                        hasRating
+                          ? `<div style="margin:18px 0;background:#fff9e8;border-radius:9px;padding:10px 12px;">
                         <span aria-label="${normalizedRating} out of 5 stars" style="color:#f5b301;font-size:17px;line-height:1;letter-spacing:1px;">${ratingStars}</span>
                         <span style="margin-left:7px;color:${theme.ink};font-size:12px;font-weight:800;">${normalizedRating}.0</span>
                         <span style="margin-left:7px;color:${theme.muted};font-size:10px;">Referral review</span>
-                      </div>
-                      <div style="border-left:3px solid ${theme.secondary};padding:0 0 0 12px;">
+                      </div>`
+                          : ''
+                      }
+                      ${
+                        safeReview
+                          ? `<div style="border-left:3px solid ${theme.secondary};padding:0 0 0 12px;">
                         <p style="margin:0;color:${theme.muted};font-size:13px;line-height:1.7;">${safeReview}</p>
-                      </div>
+                      </div>`
+                          : ''
+                      }
                       <p style="margin:16px 0 0;color:${theme.muted};font-size:11px;line-height:1.5;">Referred by <strong style="color:${theme.ink};">${escapeHtml(referrerName)}</strong></p>
                       ${businessEmail ? `<p style="margin:12px 0 0;font-size:12px;line-height:1.5;"><a href="mailto:${escapeHtml(businessEmail)}" style="color:${theme.muted};text-decoration:none;">&#9993; ${escapeHtml(businessEmail)}</a></p>` : ''}
                       <div style="margin:20px 0 0;padding:14px 16px;background:${theme.pale};border:1px solid ${theme.border};border-radius:10px;">
@@ -758,15 +773,23 @@ export const createBusinessReferralClaimEmailTemplate = ({
                   ${adminGallery}
                   <tr data-admin-business-details="true">
                     <td style="padding:${referralImages.length ? '8px' : '28px'} 28px 26px;">
-                      <div style="margin:0 0 14px;padding:12px 14px;background:#fff9e8;border-radius:9px;">
+                      ${
+                        hasRating
+                          ? `<div style="margin:0 0 14px;padding:12px 14px;background:#fff9e8;border-radius:9px;">
                         <span aria-label="${normalizedRating} out of 5 stars" style="color:#f5b301;font-size:17px;line-height:1;letter-spacing:1px;">${ratingStars}</span>
                         <span style="margin-left:7px;color:${theme.ink};font-size:12px;font-weight:800;">${normalizedRating}.0</span>
                         <span style="margin-left:7px;color:${theme.muted};font-size:10px;">Directory rating</span>
-                      </div>
-                      <div style="margin:0 0 20px;border-left:3px solid ${theme.secondary};padding-left:12px;">
+                      </div>`
+                          : ''
+                      }
+                      ${
+                        safeReview
+                          ? `<div style="margin:0 0 20px;border-left:3px solid ${theme.secondary};padding-left:12px;">
                         <p style="margin:0 0 4px;color:${theme.ink};font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;">Review Details</p>
                         <p style="margin:0;color:${theme.muted};font-size:13px;line-height:1.7;">${safeReview}</p>
-                      </div>
+                      </div>`
+                          : ''
+                      }
                       <p style="margin:0 0 6px;color:${theme.ink};font-size:12px;line-height:1.5;font-weight:800;">About This Business</p>
                       <div style="border-left:3px solid #d0d7de;padding-left:12px;margin-bottom:20px;">
                         <p style="margin:0;color:${theme.muted};font-size:13px;line-height:1.7;">Verified ${escapeHtml(categoryName)} provider serving ${escapeHtml(`${city}, ${state}`)} and surrounding areas.</p>

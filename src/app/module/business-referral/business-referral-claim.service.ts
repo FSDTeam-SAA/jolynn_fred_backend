@@ -1,8 +1,10 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { getBusinessProfile } from 'src/app/helpers/account-profile';
 import { BusinessProfileProvisioningService } from '../auth/business-profile-provisioning.service';
+import { Gallary, GallaryDocument } from '../gallary/entities/gallary.entity';
 import { User, UserDocument } from '../user/entities/user.entity';
 import { Review, ReviewDocument } from '../reviews/entities/review.entity';
 import { CreateBusinessClaimDto } from './dto/create-business-claim.dto';
@@ -39,6 +41,9 @@ export class BusinessReferralClaimService {
     @InjectModel(Review.name)
     private readonly reviewModel: Model<ReviewDocument>,
     private readonly businessProfileProvisioningService: BusinessProfileProvisioningService,
+    @Optional()
+    @InjectModel(Gallary.name)
+    private readonly gallaryModel?: Model<GallaryDocument>,
   ) {}
 
   private async convertReferralReview(
@@ -46,6 +51,15 @@ export class BusinessReferralClaimService {
     businessOwner: UserDocument,
     session: ClientSession,
   ) {
+    const hasRating =
+      typeof referral.rating === 'number' &&
+      Number.isFinite(referral.rating) &&
+      referral.rating >= 1;
+    const trimmedReview = referral.review?.trim();
+    if (!hasRating || !trimmedReview) {
+      return null;
+    }
+
     const existingReferralReview = await this.reviewModel
       .findOne({ sourceReferralId: referral._id })
       .session(session);
@@ -58,7 +72,7 @@ export class BusinessReferralClaimService {
       reviewerAvatar: referral.referrerAvatar,
       businessName: referral.businessName,
       rating: referral.rating,
-      message: referral.review,
+      message: trimmedReview,
     };
 
     if (referral.referredByUserId) {
@@ -112,18 +126,53 @@ export class BusinessReferralClaimService {
     user: UserDocument,
     idempotent: boolean,
   ): ClaimBusinessResult {
+    const publicSlug = getBusinessProfile(user).businessSlug || user.username;
     return {
       referralId: referral.id,
       claimStatus: 'claimed' as const,
       businessOwnerId: user.id,
       username: user.username,
-      profileUrl: user.username
-        ? `/${encodeURIComponent(user.username)}`
+      profileUrl: publicSlug
+        ? `/${encodeURIComponent(publicSlug)}`
         : `/services/businesses/${user.id}`,
       activeRole: 'businessOwner' as const,
       nextAction: 'switch_profile' as const,
       idempotent,
     };
+  }
+
+  private async seedReferralGallery(
+    referral: BusinessReferralDocument,
+    businessOwner: UserDocument,
+    session: ClientSession,
+  ) {
+    if (!this.gallaryModel) return;
+    const referralImages = (
+      referral.images?.length
+        ? referral.images
+        : referral.image
+          ? [referral.image]
+          : []
+    )
+      .filter((image) => Boolean(image?.url && image?.publicId))
+      .map((image) => ({
+        url: image.url,
+        publicId: image.publicId,
+      }));
+
+    if (!referralImages.length) return;
+
+    await this.gallaryModel.findOneAndUpdate(
+      { userId: businessOwner._id, title: 'Business Photos' },
+      {
+        $setOnInsert: {
+          userId: businessOwner._id,
+          title: 'Business Photos',
+          images: referralImages,
+        },
+      },
+      { upsert: true, new: true, session },
+    );
   }
 
   async claimBusiness(
@@ -256,6 +305,10 @@ export class BusinessReferralClaimService {
                 postcode: dto.postcode,
                 profilePicture:
                   referral.images?.[0]?.url ?? referral.image?.url,
+                backgroundImage:
+                  referral.images?.[1]?.url ??
+                  referral.images?.[0]?.url ??
+                  referral.image?.url,
                 bio: dto.bio,
                 category: referral.categoryName,
                 requestedCategory: null,
@@ -267,6 +320,7 @@ export class BusinessReferralClaimService {
             );
 
           await this.convertReferralReview(referral, businessOwner, session);
+          await this.seedReferralGallery(referral, businessOwner, session);
 
           const claimedAt = new Date();
           const claimedReferral =

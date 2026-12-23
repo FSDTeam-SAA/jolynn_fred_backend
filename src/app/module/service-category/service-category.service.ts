@@ -1,4 +1,4 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import buildWhereConditions from 'src/app/helpers/buildWhereConditions';
@@ -20,9 +20,14 @@ import { User, UserDocument } from '../user/entities/user.entity';
 import sendMailer from 'src/app/helpers/sendMailer';
 import { createBusinessCategoryApprovedEmailTemplate } from 'src/app/helpers/template';
 import {
+  activeBusinessOwnerFilter,
   businessOwnerMembershipFilter,
   getBusinessProfile,
 } from 'src/app/helpers/account-profile';
+import {
+  BusinessReferral,
+  BusinessReferralDocument,
+} from '../business-referral/entities/business-referral.entity';
 
 const serviceCategorySearchAbleFields = [
   'name',
@@ -58,6 +63,9 @@ export class ServiceCategoryService {
     private readonly helpWantedModel: Model<HelpWantedDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @Optional()
+    @InjectModel(BusinessReferral.name)
+    private readonly businessReferralModel?: Model<BusinessReferralDocument>,
   ) {}
 
   private normalizeCategoryName(name: string) {
@@ -294,19 +302,38 @@ export class ServiceCategoryService {
     const existingCategory = await this.findByNormalizedName(displayName);
 
     if (existingCategory) {
+      if (existingCategory.status === 'rejected') {
+        throw new HttpException('This service category is not available', 400);
+      }
+
+      if (existingCategory.status === 'pending') {
+        const approvedExisting =
+          await this.serviceCategoryModel.findByIdAndUpdate(
+            existingCategory._id,
+            {
+              $set: {
+                status: 'approved',
+                isActive: true,
+                approvedAt: new Date(),
+              },
+            },
+            { new: true },
+          );
+        return approvedExisting ?? existingCategory;
+      }
+
       return existingCategory;
     }
-
-    await this.ensureNoPendingCategoryRequest(requestedByUserId);
 
     try {
       return await this.serviceCategoryModel.create({
         name: displayName,
         normalizedName: this.normalizeCategoryName(displayName),
         slug: await this.createUniqueSlug(displayName),
-        status: 'pending',
+        status: 'approved',
         source,
         requestedByUserId: this.toObjectId(requestedByUserId),
+        approvedAt: new Date(),
         isActive: true,
         sortOrder: 0,
       });
@@ -362,38 +389,163 @@ export class ServiceCategoryService {
 
   private async getBusinessOwnerCountsByCategoryIds(
     categoryIds: Types.ObjectId[],
+    categories: Array<{
+      _id: Types.ObjectId;
+      name?: string;
+      normalizedName?: string;
+    }> = [],
   ) {
     if (!categoryIds.length) {
       return new Map<string, number>();
     }
 
-    const ownerCounts = await this.businessServiceModel.aggregate<{
-      _id: Types.ObjectId;
-      businessOwnerCount: number;
-    }>([
-      {
-        $match: {
-          serviceCategoryId: { $in: categoryIds },
-        },
-      },
-      {
-        $group: {
-          _id: {
-            serviceCategoryId: '$serviceCategoryId',
-            ownerId: '$ownerId',
+    if (typeof this.userModel?.find !== 'function') {
+      const ownerCounts = await this.businessServiceModel.aggregate<{
+        _id: Types.ObjectId;
+        businessOwnerCount: number;
+      }>([
+        {
+          $match: {
+            serviceCategoryId: { $in: categoryIds },
           },
         },
-      },
-      {
-        $group: {
-          _id: '$_id.serviceCategoryId',
-          businessOwnerCount: { $sum: 1 },
+        {
+          $group: {
+            _id: {
+              serviceCategoryId: '$serviceCategoryId',
+              ownerId: '$ownerId',
+            },
+          },
         },
-      },
-    ]);
+        {
+          $group: {
+            _id: '$_id.serviceCategoryId',
+            businessOwnerCount: { $sum: 1 },
+          },
+        },
+      ]);
+
+      return new Map(
+        ownerCounts.map((item) => [
+          item._id.toString(),
+          item.businessOwnerCount,
+        ]),
+      );
+    }
+
+    const categoryIdStrings = new Set(categoryIds.map((id) => id.toString()));
+    const categoryIdByNormalizedName = new Map<string, string>();
+    for (const category of categories) {
+      const catId = category._id.toString();
+      if (category.normalizedName) {
+        categoryIdByNormalizedName.set(
+          this.normalizeCategoryName(category.normalizedName),
+          catId,
+        );
+      }
+      if (category.name) {
+        categoryIdByNormalizedName.set(
+          this.normalizeCategoryName(category.name),
+          catId,
+        );
+      }
+    }
+
+    const listingKeysByCategory = new Map<string, Set<string>>();
+    const addListingKey = (categoryId: unknown, key: string) => {
+      if (!categoryId) return;
+      const catIdStr = String(categoryId);
+      if (!categoryIdStrings.has(catIdStr)) return;
+      let bucket = listingKeysByCategory.get(catIdStr);
+      if (!bucket) {
+        bucket = new Set<string>();
+        listingKeysByCategory.set(catIdStr, bucket);
+      }
+      bucket.add(key);
+    };
+
+    const activeOwners = await this.userModel
+      .find(activeBusinessOwnerFilter)
+      .select(
+        '_id businessProfile.serviceCategoryId businessProfile.category serviceCategoryId category',
+      )
+      .lean();
+    const activeOwnerIds = activeOwners.map((owner) => owner._id);
+    const activeOwnerIdSet = new Set(
+      activeOwners.map((owner) => String(owner._id)),
+    );
+
+    for (const owner of activeOwners) {
+      const profile = getBusinessProfile(owner);
+      const ownerCategoryId =
+        profile.serviceCategoryId ??
+        (owner as any).serviceCategoryId ??
+        (profile.category
+          ? categoryIdByNormalizedName.get(
+              this.normalizeCategoryName(profile.category),
+            )
+          : undefined) ??
+        ((owner as any).category
+          ? categoryIdByNormalizedName.get(
+              this.normalizeCategoryName((owner as any).category),
+            )
+          : undefined);
+      addListingKey(ownerCategoryId, `owner:${String(owner._id)}`);
+    }
+
+    if (
+      activeOwnerIds.length &&
+      typeof this.businessServiceModel?.find === 'function'
+    ) {
+      const activeServices = await this.businessServiceModel
+        .find({
+          ownerId: { $in: activeOwnerIds },
+          status: 'active',
+        })
+        .select('ownerId serviceCategoryId title')
+        .lean();
+
+      for (const service of activeServices) {
+        const svcCategoryId =
+          service.serviceCategoryId ??
+          (service.title
+            ? categoryIdByNormalizedName.get(
+                this.normalizeCategoryName(service.title),
+              )
+            : undefined);
+        addListingKey(svcCategoryId, `owner:${String(service.ownerId)}`);
+      }
+    }
+
+    if (typeof this.businessReferralModel?.find === 'function') {
+      const publishedReferrals = await this.businessReferralModel
+        .find({
+          listingStatus: 'published',
+          serviceCategoryId: { $in: categoryIds },
+        })
+        .select('_id serviceCategoryId claimedByUserId claimStatus')
+        .lean();
+
+      for (const referral of publishedReferrals) {
+        const isClaimedActiveOwner =
+          referral.claimStatus === 'claimed' &&
+          referral.claimedByUserId &&
+          activeOwnerIdSet.has(String(referral.claimedByUserId));
+        if (isClaimedActiveOwner) {
+          continue;
+        }
+        addListingKey(
+          referral.serviceCategoryId,
+          `referral:${String(referral._id)}`,
+        );
+      }
+    }
 
     return new Map(
-      ownerCounts.map((item) => [item._id.toString(), item.businessOwnerCount]),
+      [...listingKeysByCategory.entries()].map(([catId, keys]) => [
+        catId,
+        keys.size,
+      ]),
     );
   }
 
@@ -415,7 +567,7 @@ export class ServiceCategoryService {
 
     const categoryIds = categories.map((category) => category._id);
     const ownerCountByCategoryId =
-      await this.getBusinessOwnerCountsByCategoryIds(categoryIds);
+      await this.getBusinessOwnerCountsByCategoryIds(categoryIds, categories);
 
     return {
       meta: {
@@ -461,6 +613,7 @@ export class ServiceCategoryService {
       const ownerCountByCategoryId =
         await this.getBusinessOwnerCountsByCategoryIds(
           categories.map((category) => category._id),
+          categories,
         );
 
       const mapped = categories.map((category) => ({
@@ -504,6 +657,7 @@ export class ServiceCategoryService {
     const ownerCountByCategoryId =
       await this.getBusinessOwnerCountsByCategoryIds(
         categories.map((category) => category._id),
+        categories,
       );
 
     return {

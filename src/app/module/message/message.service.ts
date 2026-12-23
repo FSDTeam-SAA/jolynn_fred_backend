@@ -361,7 +361,7 @@ export class MessageService implements OnApplicationBootstrap {
       {
         path: 'userId',
         select:
-          'firstName lastName username email businessName profilePicture userProfile',
+          'firstName lastName username email businessName profilePicture userProfile businessProfile',
       },
       {
         path: 'businessOwnerId',

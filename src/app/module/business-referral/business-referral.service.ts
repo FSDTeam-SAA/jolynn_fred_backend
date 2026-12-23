@@ -86,6 +86,23 @@ export class BusinessReferralService {
     return new RegExp(`^${this.escapeRegex(value.trim())}$`, 'i');
   }
 
+  private containsRegex(value: string) {
+    return new RegExp(this.escapeRegex(value.trim()), 'i');
+  }
+
+  private buildSearchRegex(value: string) {
+    const trimmed = value.trim().replace(/\s+/g, ' ');
+    const tokens = trimmed
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length >= 3);
+    const patterns = [
+      this.escapeRegex(trimmed),
+      ...tokens.map((token) => `\\b${this.escapeRegex(token)}`),
+    ];
+    return new RegExp([...new Set(patterns)].join('|'), 'i');
+  }
+
   private phoneRegex(value: string) {
     return new RegExp(`^\\D*${value.split('').join('\\D*')}\\D*$`);
   }
@@ -176,6 +193,7 @@ export class BusinessReferralService {
       city: string;
     },
     excludeReferralId?: Types.ObjectId,
+    skipRegisteredUserCheck = false,
   ) {
     const normalizedBusinessName = this.normalizeIdentity(input.businessName);
     const normalizedState = this.normalizeIdentity(input.state);
@@ -226,6 +244,10 @@ export class BusinessReferralService {
         `This business name already has a referral profile in this city (${referralDuplicate.businessName})`,
         409,
       );
+    }
+
+    if (skipRegisteredUserCheck) {
+      return;
     }
 
     const nameRegex = this.exactRegex(input.businessName);
@@ -354,9 +376,9 @@ export class BusinessReferralService {
       category: raw.categoryName,
       state: raw.state,
       city: raw.city,
-      rating: raw.rating,
-      totalReviews: 1,
-      review: raw.review,
+      rating: raw.rating ?? 0,
+      totalReviews: raw.rating || raw.review ? 1 : 0,
+      review: raw.review ?? '',
       source: raw.source ?? 'customer',
       listingStatus: raw.listingStatus,
       claimStatus: raw.claimStatus,
@@ -402,22 +424,31 @@ export class BusinessReferralService {
         query.serviceCategoryId,
         'service category id',
       );
+    } else if (query.category) {
+      filter.categoryName = this.exactRegex(query.category);
     }
-    if (query.category) filter.categoryName = this.exactRegex(query.category);
     if (query.state) filter.state = this.exactRegex(query.state);
     if (query.city) filter.city = this.exactRegex(query.city);
     if (query.minimumRating !== undefined) {
       filter.rating = { $gte: query.minimumRating };
     }
+    const andConditions: Record<string, any>[] = [];
+    if ('businessName' in query && query.businessName) {
+      andConditions.push({
+        businessName: { $regex: this.containsRegex(query.businessName) },
+      });
+    }
     if (query.searchTerm) {
-      const regex = new RegExp(this.escapeRegex(query.searchTerm), 'i');
-      filter.$or = [
-        { businessName: { $regex: regex } },
-        { businessEmail: { $regex: regex } },
-        { categoryName: { $regex: regex } },
-        { state: { $regex: regex } },
-        { city: { $regex: regex } },
-      ];
+      const regex = this.buildSearchRegex(query.searchTerm);
+      andConditions.push({
+        $or: [
+          { businessName: { $regex: regex } },
+          { businessEmail: { $regex: regex } },
+          { categoryName: { $regex: regex } },
+          { state: { $regex: regex } },
+          { city: { $regex: regex } },
+        ],
+      });
     }
     const location = (
       query as SearchBusinessReferralsDto & {
@@ -425,16 +456,17 @@ export class BusinessReferralService {
       }
     ).location;
     if (location) {
-      const regex = new RegExp(this.escapeRegex(location), 'i');
-      const locationCondition = {
+      const regex = this.containsRegex(location);
+      andConditions.push({
         $or: [{ state: { $regex: regex } }, { city: { $regex: regex } }],
-      };
-      if (filter.$or) {
-        filter.$and = [{ $or: filter.$or }, locationCondition];
-        delete filter.$or;
-      } else {
-        filter.$or = locationCondition.$or;
-      }
+      });
+    }
+    if (andConditions.length === 1 && !andConditions[0].$or) {
+      Object.assign(filter, andConditions[0]);
+    } else if (andConditions.length === 1 && andConditions[0].$or) {
+      filter.$or = andConditions[0].$or;
+    } else if (andConditions.length > 1) {
+      filter.$and = andConditions;
     }
     if (
       options.includePrivate &&
@@ -489,13 +521,17 @@ export class BusinessReferralService {
       this.locationService.validateStateAndCity(dto.state, dto.city),
     ]);
 
-    await this.ensureNoStrongDuplicate({
-      businessName: dto.businessName,
-      businessEmail: dto.businessEmail,
-      businessPhone,
-      state: location.state,
-      city: location.city,
-    });
+    await this.ensureNoStrongDuplicate(
+      {
+        businessName: dto.businessName,
+        businessEmail: dto.businessEmail,
+        businessPhone,
+        state: location.state,
+        city: location.city,
+      },
+      undefined,
+      source === 'admin',
+    );
 
     const uploadedImages = await this.uploadReferralImages(imageFiles);
     const referralImages = uploadedImages.map((image) => ({
@@ -520,8 +556,8 @@ export class BusinessReferralService {
         businessPhone,
         ...(referralImages[0] ? { image: referralImages[0] } : {}),
         images: referralImages,
-        rating: dto.rating,
-        review: dto.review,
+        ...(dto.rating !== undefined ? { rating: dto.rating } : {}),
+        ...(dto.review ? { review: dto.review } : {}),
         source,
         createdByUserId: creator._id,
         ...(source === 'customer'

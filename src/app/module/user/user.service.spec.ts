@@ -616,4 +616,133 @@ describe('UserService public username profile', () => {
       }),
     );
   });
+
+  it('resolves a business profile by businessSlug when the account username differs', async () => {
+    const ownerId = new Types.ObjectId();
+    const createdAt = new Date('2026-01-01T00:00:00.000Z');
+    const updatedAt = new Date('2026-02-01T00:00:00.000Z');
+    const vaingoOwner = {
+      id: ownerId.toString(),
+      _id: ownerId,
+      email: 'vaingo@example.com',
+      username: 'shinja',
+      role: 'businessOwner',
+      roles: ['businessOwner'],
+      status: 'active',
+      businessProfile: {
+        businessName: 'Vaingo',
+        businessSlug: 'vaingo',
+        status: 'active',
+      },
+      get: jest.fn((field: string) =>
+        field === 'createdAt' ? createdAt : updatedAt,
+      ),
+    };
+    const userModel = {
+      findOne: jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(vaingoOwner),
+    };
+    const serviceModel = {
+      find: jest.fn().mockReturnValue(createQuery([])),
+    };
+    const reviewModel = {
+      aggregate: jest.fn().mockResolvedValue([]),
+    };
+    const gallaryModel = {
+      find: jest.fn().mockReturnValue(createQuery([])),
+    };
+    const businessReferralModel = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
+    const service = new UserService(
+      userModel as any,
+      serviceModel as any,
+      {} as any,
+      reviewModel as any,
+      gallaryModel as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      businessReferralModel as any,
+      {} as any,
+    );
+
+    const result = await service.getPublicBusinessProfileByUsername('vaingo');
+
+    expect(userModel.findOne).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        $and: expect.arrayContaining([
+          { 'businessProfile.businessSlug': 'vaingo' },
+        ]),
+      }),
+    );
+    expect(result).toEqual(
+      expect.objectContaining({
+        profileUrl: '/vaingo',
+        profile: expect.objectContaining({
+          username: 'shinja',
+          businessSlug: 'vaingo',
+          businessName: 'Vaingo',
+          profileUrl: '/vaingo',
+        }),
+      }),
+    );
+  });
+
+  it('resolves an unclaimed referred business by business name slug', async () => {
+    const userModel = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
+    const businessReferralModel = {
+      findOne: jest.fn().mockResolvedValue(null),
+      find: jest.fn().mockReturnValue(
+        createQuery([
+          {
+            slug: 'smith-sons-austin-a1b2c3d4',
+            businessName: 'Smith & Sons',
+            claimStatus: 'unclaimed',
+            listingStatus: 'published',
+          },
+        ]),
+      ),
+    };
+    const service = new UserService(
+      userModel as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      businessReferralModel as any,
+      {} as any,
+    );
+
+    const result =
+      await service.getPublicBusinessProfileByUsername('Smith%20%26%20Sons');
+
+    expect(result).toEqual({
+      listingType: 'referred',
+      referralSlug: 'smith-sons-austin-a1b2c3d4',
+      redirectTo: '/business-referrals/smith-sons-austin-a1b2c3d4',
+    });
+  });
 });

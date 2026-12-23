@@ -5,6 +5,10 @@ import {
   ServiceCategory,
   ServiceCategorySchema,
 } from './entities/service-category.entity';
+import {
+  BusinessReferral,
+  BusinessReferralSchema,
+} from '../business-referral/entities/business-referral.entity';
 import { ServiceCategoryService } from './service-category.service';
 import {
   BusinessService,
@@ -25,6 +29,7 @@ import { SearchDataModule } from '../search-data/search-data.module';
       { name: BusinessService.name, schema: BusinessServiceSchema },
       { name: HelpWanted.name, schema: HelpWantedSchema },
       { name: User.name, schema: UserSchema },
+      { name: BusinessReferral.name, schema: BusinessReferralSchema },
     ]),
   ],
   controllers: [ServiceCategoryController],

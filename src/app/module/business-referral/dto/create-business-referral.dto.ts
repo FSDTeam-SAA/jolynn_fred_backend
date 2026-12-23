@@ -83,20 +83,30 @@ export class CreateBusinessReferralDto {
   @MaxLength(30)
   businessPhone?: string;
 
-  @ApiProperty({ example: 5, minimum: 1, maximum: 5 })
-  @Transform(({ value }) => Number(value))
+  @ApiPropertyOptional({ example: 5, minimum: 1, maximum: 5 })
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return undefined;
+    }
+    return parsed;
+  })
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(5)
-  rating: number;
+  rating?: number;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Excellent service and clear communication throughout the job.',
   })
-  @Transform(normalizeString)
+  @Transform(emptyStringToUndefined)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MinLength(10)
   @MaxLength(1500)
-  review: string;
+  review?: string;
 }

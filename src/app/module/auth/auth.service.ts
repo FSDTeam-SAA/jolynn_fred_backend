@@ -26,6 +26,7 @@ import {
   normalizeUsername,
   USERNAME_REGEX,
 } from 'src/app/helpers/username';
+import { resolveUniqueBusinessSlug } from 'src/app/helpers/profile-url';
 import { createNotificationEmailTemplate } from 'src/app/helpers/template';
 
 import { ServiceCategoryService } from '../service-category/service-category.service';
@@ -400,6 +401,10 @@ export class AuthService {
     const isOtherCategory =
       this.isOtherCategory(registerBusinessOwnerDto.category) &&
       isPendingCategory;
+    const businessSlug = await resolveUniqueBusinessSlug(
+      this.userModel,
+      registerBusinessOwnerDto.businessName,
+    );
 
     const newBusinessOwner = await this.createAccount(
       {
@@ -412,6 +417,7 @@ export class AuthService {
         accountStatus: 'active',
         businessProfile: {
           businessName: registerBusinessOwnerDto.businessName,
+          businessSlug,
           ownerName: registerBusinessOwnerDto.ownerName,
           businessEmail: registerBusinessOwnerDto.businessEmail?.toLowerCase(),
           businessWebsiteUrl: registerBusinessOwnerDto.businessWebsiteUrl,
@@ -425,8 +431,13 @@ export class AuthService {
             ? registerBusinessOwnerDto.requestedCategory
             : null,
           serviceCategoryId: serviceCategory._id,
-          state: registerBusinessOwnerDto.state,
-          city: registerBusinessOwnerDto.city,
+          state: registerBusinessOwnerDto.isVirtual
+            ? 'Virtual'
+            : registerBusinessOwnerDto.state,
+          city: registerBusinessOwnerDto.isVirtual
+            ? ''
+            : registerBusinessOwnerDto.city,
+          postcode: registerBusinessOwnerDto.postcode,
           status: isPendingCategory ? 'pending' : 'active',
         },
         // Kept during the migration window for old admin filters.
@@ -551,8 +562,15 @@ export class AuthService {
             ? registerBusinessOwnerDto.requestedCategory
             : null,
           serviceCategoryId: serviceCategory._id,
-          state: registerBusinessOwnerDto.state,
-          city: registerBusinessOwnerDto.city,
+          state: registerBusinessOwnerDto.isVirtual
+            ? 'Virtual'
+            : registerBusinessOwnerDto.state,
+          city: registerBusinessOwnerDto.isVirtual
+            ? ''
+            : registerBusinessOwnerDto.city,
+          postcode:
+            registerBusinessOwnerDto.postcode ?? personalProfile.postcode,
+          profilePicture: personalProfile.profilePicture,
           status: isPendingCategory ? 'pending' : 'active',
           keywords: registerBusinessOwnerDto.keywords,
         },

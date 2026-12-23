@@ -18,6 +18,8 @@ export const activeBusinessOwnerFilter: Record<string, unknown> = {
     {
       $or: [
         { 'businessProfile.status': 'active' },
+        { 'businessProfile.status': { $exists: false }, status: 'active' },
+        { 'businessProfile.status': null, status: 'active' },
         { businessProfile: { $exists: false }, status: 'active' },
       ],
     },

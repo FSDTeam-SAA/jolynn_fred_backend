@@ -35,6 +35,13 @@ export class SearchBusinessReferralsDto {
   @ApiPropertyOptional()
   @Transform(normalizeOptionalString)
   @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string;
+
+  @ApiPropertyOptional()
+  @Transform(normalizeOptionalString)
+  @IsOptional()
   @IsMongoId()
   serviceCategoryId?: string;
 

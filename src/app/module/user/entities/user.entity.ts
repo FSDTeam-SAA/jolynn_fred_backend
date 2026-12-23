@@ -76,6 +76,9 @@ export class BusinessProfile {
   @Prop({ trim: true })
   businessName?: string;
 
+  @Prop({ trim: true, lowercase: true })
+  businessSlug?: string;
+
   @Prop({ trim: true })
   ownerName?: string;
 
@@ -197,6 +200,9 @@ export class User {
   @Prop({ trim: true })
   businessName?: string;
 
+  @Prop({ trim: true, lowercase: true })
+  businessSlug?: string;
+
   @Prop({ lowercase: true, trim: true })
   businessEmail?: string;
 
@@ -290,6 +296,7 @@ export class User {
 export const UserSchema = SchemaFactory.createForClass(User);
 
 UserSchema.index({ roles: 1, 'businessProfile.status': 1 });
+UserSchema.index({ 'businessProfile.businessSlug': 1 }, { sparse: true });
 UserSchema.index({ 'businessProfile.serviceCategoryId': 1 });
 UserSchema.index({ 'businessProfile.sourceReferralId': 1 });
 UserSchema.index({

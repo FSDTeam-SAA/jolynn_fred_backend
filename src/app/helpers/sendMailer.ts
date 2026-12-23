@@ -51,7 +51,12 @@ const sendMailer = async (
 
   const resend = new Resend(apiKey);
 
-  const logoAttachment = getSideQuoteLogoAttachment();
+  const usesEmbeddedLogoCid = Boolean(
+    html?.includes(`cid:${SIDEQUOTE_EMAIL_LOGO_CID}`),
+  );
+  const logoAttachment = usesEmbeddedLogoCid
+    ? getSideQuoteLogoAttachment()
+    : null;
   const logoCid = `${SIDEQUOTE_EMAIL_LOGO_CID}-${randomUUID()}@sidequote.cloud`;
   const emailHtml = logoAttachment
     ? html?.replaceAll(`cid:${SIDEQUOTE_EMAIL_LOGO_CID}`, `cid:${logoCid}`)

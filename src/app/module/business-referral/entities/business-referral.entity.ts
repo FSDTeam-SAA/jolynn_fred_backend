@@ -79,11 +79,19 @@ export class BusinessReferral {
   })
   images: BusinessReferralImage[];
 
-  @Prop({ required: true, min: 1, max: 5 })
-  rating: number;
+  @Prop({ required: false, min: 1, max: 5 })
+  rating?: number;
 
-  @Prop({ required: true, trim: true, minlength: 10, maxlength: 1500 })
-  review: string;
+  @Prop({
+    required: false,
+    trim: true,
+    maxlength: 1500,
+    validate: {
+      validator: (value?: string) => !value || value.length >= 10,
+      message: 'Review must be at least 10 characters long',
+    },
+  })
+  review?: string;
 
   @Prop({
     type: String,

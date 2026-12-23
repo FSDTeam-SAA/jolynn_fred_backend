@@ -19,6 +19,7 @@ import { LocationModule } from '../location/location.module';
 import { BusinessReferralNotificationService } from './business-referral-notification.service';
 import { BusinessReferralClaimService } from './business-referral-claim.service';
 import { AuthModule } from '../auth/auth.module';
+import { Gallary, GallarySchema } from '../gallary/entities/gallary.entity';
 import { Review, ReviewSchema } from '../reviews/entities/review.entity';
 
 @Module({
@@ -31,6 +32,7 @@ import { Review, ReviewSchema } from '../reviews/entities/review.entity';
       { name: User.name, schema: UserSchema },
       { name: ServiceCategory.name, schema: ServiceCategorySchema },
       { name: Review.name, schema: ReviewSchema },
+      { name: Gallary.name, schema: GallarySchema },
     ]),
   ],
   controllers: [BusinessReferralController],

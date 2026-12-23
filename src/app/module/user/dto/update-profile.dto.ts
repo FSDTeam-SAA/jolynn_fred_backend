@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -54,6 +55,14 @@ export class UpdateProfileDto {
   @Transform(emptyStringToUndefined)
   @IsString()
   state?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === undefined ? undefined : value === true || value === 'true',
+  )
+  @IsBoolean()
+  isVirtual?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -46,6 +46,13 @@ export class SearchBusinessesDto {
   @MaxLength(150)
   searchTerm?: string;
 
+  @ApiPropertyOptional({ description: 'Partial match on business name' })
+  @Transform(normalizeOptionalString)
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  businessName?: string;
+
   @ApiPropertyOptional({ description: 'Search by a service title or keyword' })
   @Transform(normalizeOptionalString)
   @IsOptional()

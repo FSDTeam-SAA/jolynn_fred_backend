@@ -1,8 +1,8 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, OnModuleInit } from '@nestjs/common';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { InjectModel } from '@nestjs/mongoose';
-import { User, UserDocument } from './entities/user.entity';
+import { BusinessProfile, User, UserDocument } from './entities/user.entity';
 import { Model, Types } from 'mongoose';
 import { fileUpload } from 'src/app/helpers/fileUploder';
 import { IFilterParams } from 'src/app/helpers/pick';
@@ -78,7 +78,10 @@ import {
   buildLegacyProfileUrl,
   buildPublicProfileUrl,
   buildPublicServiceProfileUrl,
+  createBusinessSlug,
   createServiceSlug,
+  PUBLIC_SLUG_REGEX,
+  resolveUniqueBusinessSlug,
 } from 'src/app/helpers/profile-url';
 
 type CreateUserFiles = {
@@ -128,7 +131,7 @@ const userSearchAbleFields = [
 ];
 
 @Injectable()
-export class UserService {
+export class UserService implements OnModuleInit {
   constructor(
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(BusinessService.name)
@@ -165,6 +168,60 @@ export class UserService {
     private readonly businessClaimModel: Model<BusinessClaimDocument>,
   ) {}
 
+  onModuleInit() {
+    void this.backfillMissingBusinessSlugs();
+  }
+
+  async backfillMissingBusinessSlugs() {
+    if (
+      typeof this.userModel?.find !== 'function' ||
+      typeof this.userModel?.updateOne !== 'function'
+    ) {
+      return;
+    }
+
+    try {
+      const ownersMissingSlug = await this.userModel
+        .find({
+          ...businessOwnerMembershipFilter,
+          $or: [
+            { 'businessProfile.businessSlug': { $exists: false } },
+            { 'businessProfile.businessSlug': null },
+            { 'businessProfile.businessSlug': '' },
+          ],
+        })
+        .select(
+          '_id username status businessProfile.status businessProfile.businessName businessName',
+        )
+        .lean();
+
+      for (const owner of ownersMissingSlug) {
+        const profile = getBusinessProfile(owner);
+        const nameSource =
+          profile.businessName || (owner as any).businessName || owner.username;
+        if (!nameSource) continue;
+
+        const slug = await resolveUniqueBusinessSlug(
+          this.userModel,
+          nameSource,
+          owner._id,
+        );
+        const updateSet: Record<string, unknown> = {
+          'businessProfile.businessSlug': slug,
+        };
+        if (!owner.businessProfile?.status && owner.status) {
+          updateSet['businessProfile.status'] = owner.status;
+        }
+        await this.userModel.updateOne(
+          { _id: owner._id },
+          { $set: updateSet },
+        );
+      }
+    } catch {
+      // Avoid failing startup if index/db is unavailable in tests
+    }
+  }
+
   private toObjectId(id: string, label = 'user id') {
     if (!Types.ObjectId.isValid(id)) {
       throw new HttpException(`Invalid ${label}`, 400);
@@ -192,6 +249,41 @@ export class UserService {
     }
 
     return normalizedUsername;
+  }
+
+  private validatePublicIdentifier(identifier?: string) {
+    let decoded = identifier?.trim() ?? '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        break;
+      }
+    }
+
+    const normalized = normalizeUsername(decoded);
+    if (!normalized) {
+      return normalized;
+    }
+
+    const candidate = PUBLIC_SLUG_REGEX.test(normalized)
+      ? normalized
+      : createBusinessSlug(decoded);
+
+    if (!candidate || !PUBLIC_SLUG_REGEX.test(candidate)) {
+      throw new HttpException(
+        'Public profile identifier must be 2-100 characters and contain lowercase letters, numbers, underscores, or hyphens',
+        400,
+      );
+    }
+
+    if (isReservedUsername(candidate)) {
+      throw new HttpException('This profile URL is not available', 400);
+    }
+
+    return candidate;
   }
 
   private buildDisplayName(user: UserDocument) {
@@ -587,6 +679,14 @@ export class UserService {
       backgroundImage: profile.backgroundImage,
       ownerName: profile.ownerName,
       username: businessOwner.username,
+      ...(profile.businessSlug || createBusinessSlug(profile.businessName)
+        ? {
+            businessSlug:
+              profile.businessSlug ||
+              createBusinessSlug(profile.businessName) ||
+              undefined,
+          }
+        : {}),
       role: 'businessOwner',
       status: profile.status,
       isReported: profile.isReported ?? false,
@@ -1294,6 +1394,20 @@ export class UserService {
       activeRole === 'businessOwner'
         ? toPlainProfile(getBusinessProfile(user))
         : toPlainProfile(getPersonalProfile(user));
+    if (activeRole === 'businessOwner') {
+      const businessProfile = profile as BusinessProfile;
+      const personalProfile = getPersonalProfile(user);
+      if (!businessProfile.postcode && personalProfile.postcode) {
+        businessProfile.postcode = personalProfile.postcode;
+      }
+      if (!businessProfile.profilePicture && personalProfile.profilePicture) {
+        businessProfile.profilePicture = personalProfile.profilePicture;
+      }
+      if (!businessProfile.businessSlug && businessProfile.businessName) {
+        businessProfile.businessSlug =
+          createBusinessSlug(businessProfile.businessName) || undefined;
+      }
+    }
 
     return {
       ...profile,
@@ -1398,6 +1512,7 @@ export class UserService {
       >;
       const internalFields = [
         'sourceReferralId',
+        'businessSlug',
         'category',
         'requestedCategory',
         'serviceCategoryId',
@@ -1409,6 +1524,19 @@ export class UserService {
         if (currentProfile[field] !== undefined) {
           replacementProfile[field] = currentProfile[field];
         }
+      }
+      if (
+        typeof replacementProfile.businessName === 'string' &&
+        replacementProfile.businessName.trim() &&
+        typeof this.userModel?.exists === 'function' &&
+        (!replacementProfile.businessSlug ||
+          currentProfile.businessName !== replacementProfile.businessName)
+      ) {
+        replacementProfile.businessSlug = await resolveUniqueBusinessSlug(
+          this.userModel,
+          replacementProfile.businessName,
+          id,
+        );
       }
     }
 
@@ -1429,11 +1557,97 @@ export class UserService {
     serviceId?: string,
     serviceSlug?: string,
   ) {
-    const normalizedUsername = this.normalizeAndValidateUsername(username);
+    const normalizedIdentifier = this.validatePublicIdentifier(username);
+    if (!normalizedIdentifier) {
+      throw new HttpException('Business profile not found', 404);
+    }
 
-    const businessOwner = await this.userModel.findOne({
-      $and: [{ username: normalizedUsername }, activeBusinessOwnerFilter],
+    let businessOwner = await this.userModel.findOne({
+      $and: [{ username: normalizedIdentifier }, activeBusinessOwnerFilter],
     });
+
+    if (!businessOwner) {
+      businessOwner = await this.userModel.findOne({
+        $and: [
+          { 'businessProfile.businessSlug': normalizedIdentifier },
+          activeBusinessOwnerFilter,
+        ],
+      });
+    }
+
+    if (!businessOwner && typeof this.userModel?.find === 'function') {
+      const compactTarget = normalizedIdentifier.replace(/[^a-z0-9]/g, '');
+      const candidates = await this.userModel.find(activeBusinessOwnerFilter);
+      businessOwner =
+        candidates.find((candidate) => {
+          const candidateProfile = getBusinessProfile(candidate);
+          const candidateName =
+            candidateProfile.businessName || (candidate as any).businessName;
+          return (
+            createBusinessSlug(candidateName) === normalizedIdentifier ||
+            createBusinessSlug(candidate.username) === normalizedIdentifier
+          );
+        }) ??
+        (compactTarget.length >= 2
+          ? candidates.find((candidate) => {
+              const candidateProfile = getBusinessProfile(candidate);
+              const candidateName =
+                candidateProfile.businessName ||
+                (candidate as any).businessName ||
+                candidate.username ||
+                '';
+              return (
+                candidateName.toLowerCase().replace(/[^a-z0-9]/g, '') ===
+                compactTarget
+              );
+            }) ?? null
+          : null);
+    }
+
+    if (
+      !businessOwner &&
+      typeof this.businessReferralModel?.findOne === 'function'
+    ) {
+      let referral = await this.businessReferralModel.findOne({
+        listingStatus: 'published',
+        slug: normalizedIdentifier,
+      });
+
+      if (!referral && typeof this.businessReferralModel?.find === 'function') {
+        const compactTarget = normalizedIdentifier.replace(/[^a-z0-9]/g, '');
+        const publishedReferrals = await this.businessReferralModel
+          .find({ listingStatus: 'published' })
+          .sort({ createdAt: -1 });
+        referral =
+          publishedReferrals.find(
+            (item) =>
+              createBusinessSlug(item.businessName) === normalizedIdentifier,
+          ) ??
+          (compactTarget.length >= 2
+            ? publishedReferrals.find(
+                (item) =>
+                  (item.businessName || '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, '') === compactTarget,
+              ) ?? null
+            : null);
+      }
+
+      if (referral) {
+        if (referral.claimStatus === 'claimed' && referral.claimedByUserId) {
+          businessOwner = await this.userModel.findById(
+            referral.claimedByUserId,
+          );
+        }
+        if (!businessOwner && referral.slug) {
+          return {
+            listingType: 'referred' as const,
+            referralSlug: referral.slug,
+            redirectTo: `/business-referrals/${encodeURIComponent(referral.slug)}`,
+          };
+        }
+      }
+    }
 
     if (!businessOwner) {
       throw new HttpException('Business profile not found', 404);
@@ -1479,12 +1693,10 @@ export class UserService {
       (count, item) => count + item.images.length,
       0,
     );
+    const publicSlug = profile.businessSlug || businessOwner.username;
     const profileUrl = serviceSlug
-      ? buildPublicServiceProfileUrl(
-          businessOwner.username,
-          viewedServiceTitle,
-        )!
-      : buildPublicProfileUrl(businessOwner.username)!;
+      ? buildPublicServiceProfileUrl(publicSlug, viewedServiceTitle)!
+      : buildPublicProfileUrl(publicSlug)!;
     const legacyProfileUrl = buildLegacyProfileUrl(
       businessOwner.id,
       resolvedServiceId,
@@ -1497,6 +1709,7 @@ export class UserService {
         id: businessOwner.id,
         ownerId: businessOwner.id,
         username: businessOwner.username,
+        ...(profile.businessSlug ? { businessSlug: profile.businessSlug } : {}),
         displayName: this.buildDisplayName(businessOwner),
         profileUrl,
         businessName: profile.businessName,
